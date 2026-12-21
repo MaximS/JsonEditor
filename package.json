@@ -1,0 +1,13 @@
+{
+  "name": "appsettings-json-editor",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Single-file Monaco-based editor for .NET appsettings JSON files",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "monaco-editor": "^0.58.0"
+  }
+}

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>appsettings JSON Editor</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='6' fill='%230e639c'/><text x='16' y='22' font-size='16' font-family='monospace' fill='white' text-anchor='middle'>{}</text></svg>">
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<div id="app">
+
+  <header id="toolbar">
+    <button id="btn-open-folder" class="primary" title="Open a folder containing appsettings files">
+      <span class="codicon codicon-folder-opened"></span> Open folder
+    </button>
+    <button id="btn-open-files" title="Open individual files (no folder access needed)">
+      <span class="codicon codicon-file"></span> Open files
+    </button>
+    <span class="sep"></span>
+    <button id="btn-save" title="Save the active file (Ctrl+S)">
+      <span class="codicon codicon-save"></span> Save
+    </button>
+    <button id="btn-format" title="Format document (Shift+Alt+F)">
+      <span class="codicon codicon-sparkle"></span> Format
+    </button>
+    <button id="btn-save-as" title="Download the active file as a copy">
+      <span class="codicon codicon-cloud-download"></span> Save as…
+    </button>
+    <span class="spacer"></span>
+    <button id="btn-theme" title="Toggle light / dark theme">☀</button>
+  </header>
+
+  <div id="main">
+    <aside id="sidebar">
+      <div id="sidebar-header">
+        <input id="filter" type="search" placeholder="Filter files…" spellcheck="false">
+        <button id="btn-refresh" class="icon" title="Reload file tree">
+          <span class="codicon codicon-refresh"></span>
+        </button>
+      </div>
+      <div id="tree"></div>
+      <div id="sidebar-hint">
+        No folder selected.<br><br>
+        Use <b>Open folder</b> to browse a directory tree, or drag &amp; drop files into the window.
+      </div>
+    </aside>
+
+    <section id="editor-area">
+      <div id="tabs"></div>
+      <div id="editor"></div>
+      <div id="welcome">
+        <div class="welcome-card">
+          <h1><span class="codicon codicon-json"></span> appsettings JSON Editor</h1>
+          <p class="sub">A self-contained editor for .NET configuration files. Everything runs locally — no server, no network.</p>
+          <ul>
+            <li><span class="codicon codicon-folder-opened"></span> <b>Open folder</b> — pick the application folder, browse its files and save edits in place with <kbd>Ctrl</kbd>+<kbd>S</kbd>.</li>
+            <li><span class="codicon codicon-file"></span> <b>Drag &amp; drop</b> — drop files (or a whole folder) anywhere in the window.</li>
+            <li><span class="codicon codicon-cloud-download"></span> <b>Open files</b> — open single files; edits are downloaded via <i>Save as…</i>.</li>
+          </ul>
+          <p class="note">In-place editing uses the File System Access API (Chrome / Edge). Comments and trailing commas are allowed — matching what the .NET configuration system accepts.</p>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer id="statusbar">
+    <span id="st-path" class="st-item"></span>
+    <span class="spacer"></span>
+    <span id="st-msg" class="st-item"></span>
+    <span id="st-problems" class="st-item"></span>
+    <span id="st-pos" class="st-item"></span>
+  </footer>
+
+</div>
+<input type="file" id="file-input" multiple hidden>
+<script>/*__APP__*/</script>
+</body>
+</html>
