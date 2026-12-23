@@ -8,6 +8,7 @@
 import './styles.css';
 import * as monaco from 'monaco-editor';
 import { jsonDefaults } from 'monaco-editor/language/json/monaco.contribution.js';
+import appsettingsSchema from '../schema/appsettings.schema.json';
 
 /* ------------------------------------------------------------------ */
 /* Worker environment (must be set before any editor is created)       */
@@ -28,15 +29,17 @@ self.MonacoEnvironment = {
 /* CommentHandling.Skip + AllowTrailingCommas, so the editor accepts   */
 /* both instead of reporting false errors.                             */
 /* ------------------------------------------------------------------ */
-jsonDefaults.setDiagnosticsOptions({
+const BASE_DIAGNOSTICS = {
   validate: true,
   allowComments: true,
   comments: 'ignore',
   trailingCommas: 'warning',
-  schemaValidation: 'ignore',
+  schemaValidation: 'warning',
   schemaRequest: 'ignore',
   enableSchemaRequest: false,
-});
+  schemas: [], // filled per open tab by applySchemas()
+};
+jsonDefaults.setDiagnosticsOptions(BASE_DIAGNOSTICS);
 
 /* ------------------------------------------------------------------ */
 /* DOM references                                                       */
@@ -59,6 +62,7 @@ const ui = {
   welcome: $('#welcome'),
   stPath: $('#st-path'),
   stMsg: $('#st-msg'),
+  stSchema: $('#st-schema'),
   stProblems: $('#st-problems'),
   stPos: $('#st-pos'),
   fileInput: $('#file-input'),
@@ -91,10 +95,14 @@ const editor = monaco.editor.create(ui.editorHost, {
 /**
  * @typedef {object} Tab
  * @property {number} id
+ * @property {number} seq                     unique segment of the model URI, used for schema fileMatch
  * @property {string} name
  * @property {monaco.Uri} uri
  * @property {monaco.editor.ITextModel} model
  * @property {FileSystemFileHandle|null} handle  null = opened without FS access
+ * @property {FileSystemDirectoryHandle|null} dirHandle  directory the file was opened from
+ * @property {{uri:string, fileMatch:string[], schema:object, label:string}|null} schema
+ * @property {string|null} schemaError        schema file that exists but is invalid JSON
  * @property {string} savedContent
  */
 /** @type {Tab[]} */
@@ -109,25 +117,39 @@ const iconForName = (name) => (/\.jsonc?$/i.test(name) ? 'codicon-json' : 'codic
 /* ------------------------------------------------------------------ */
 /* Tabs                                                                 */
 /* ------------------------------------------------------------------ */
-function uniqueUri(name) {
-  modelSeq += 1;
-  return monaco.Uri.parse(`inmemory://json-editor/${modelSeq}/${encodeURIComponent(name)}`);
-}
-
-function addTab({ name, handle, text }) {
-  const model = monaco.editor.createModel(text, languageFor(name), uniqueUri(name));
+function addTab({ name, handle, text, dirHandle = null }) {
+  const seq = ++modelSeq;
+  const model = monaco.editor.createModel(
+    text,
+    languageFor(name),
+    monaco.Uri.parse(`inmemory://json-editor/${seq}/${encodeURIComponent(name)}`),
+  );
   /** @type {Tab} */
-  const tab = { id: nextTabId++, name, uri: model.uri, model, handle, savedContent: text };
+  const tab = {
+    id: nextTabId++,
+    seq,
+    name,
+    uri: model.uri,
+    model,
+    handle,
+    dirHandle,
+    schema: null,
+    schemaError: null,
+    savedContent: text,
+  };
   state.tabs.push(tab);
   model.onDidChangeContent(() => {
     const el = ui.tabs.querySelector(`[data-tab-id="${tab.id}"]`);
     if (el) el.classList.toggle('dirty', isDirty(tab));
-    if (tab === state.active) updateTitle();
+    if (tab === state.active) {
+      updateTitle();
+      updateStatusBar();
+    }
   });
   return tab;
 }
 
-function activateTab(tab) {
+async function activateTab(tab) {
   state.active = tab;
   editor.setModel(tab.model);
   editor.focus();
@@ -135,6 +157,9 @@ function activateTab(tab) {
   updateStatusBar();
   updateTitle();
   markTreeSelection();
+  await resolveSchema(tab);
+  applySchemas();
+  updateSchemaStatus();
 }
 
 async function closeTab(tab) {
@@ -153,10 +178,14 @@ async function closeTab(tab) {
       updateStatusBar();
       updateTitle();
       updateWelcome();
+      applySchemas();
+      updateSchemaStatus();
       return;
     }
   }
   renderTabs();
+  applySchemas();
+  updateSchemaStatus();
 }
 
 function renderTabs() {
@@ -254,9 +283,12 @@ editor.onDidChangeCursorPosition((e) => {
 /* ------------------------------------------------------------------ */
 /* Opening files                                                        */
 /* ------------------------------------------------------------------ */
-async function openFileHandle(handle) {
+async function openFileHandle(handle, dirHandle = null) {
   const existing = state.tabs.find((t) => t.handle === handle);
-  if (existing) return activateTab(existing);
+  if (existing) {
+    if (dirHandle && !existing.dirHandle) existing.dirHandle = dirHandle;
+    return activateTab(existing);
+  }
 
   let text;
   try {
@@ -265,7 +297,7 @@ async function openFileHandle(handle) {
     setStatus(`Cannot read "${handle.name}": ${err.message}`, true);
     return;
   }
-  const tab = addTab({ name: handle.name, handle, text });
+  const tab = addTab({ name: handle.name, handle, text, dirHandle });
   activateTab(tab);
 }
 
@@ -331,6 +363,89 @@ function downloadTab(tab) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Per-file JSON schemas                                                */
+/* Lookup order for a file X.json opened from directory D:             */
+/*   1. D/X.schema.json                                                */
+/*   2. D/appsettings.schema.json                                      */
+/*   3. the built-in schema (only for appsettings*.json files)         */
+/* ------------------------------------------------------------------ */
+const BUILTIN_SCHEMA_LABEL = 'appsettings (built-in)';
+
+const escapeGlob = (s) => s.replace(/[[\]*?]/g, '\\$&');
+
+/**
+ * Bind a schema to exactly one tab: the model URI carries a unique seq
+ * segment (inmemory://json-editor/<seq>/<name>), and Monaco matches
+ * fileMatch globs with a glob-star prefix, so the pattern below is
+ * unambiguous even when two open tabs share a file name.
+ */
+function fileMatchFor(tab) {
+  return [`*/${tab.seq}/${escapeGlob(tab.name)}`];
+}
+
+async function resolveSchema(tab) {
+  tab.schema = null;
+  tab.schemaError = null;
+  const base = tab.name.replace(/\.jsonc?$/i, '');
+  if (tab.dirHandle) {
+    for (const fname of [`${base}.schema.json`, 'appsettings.schema.json']) {
+      let text;
+      try {
+        text = await (await tab.dirHandle.getFileHandle(fname)).getFile().then((f) => f.text());
+      } catch {
+        continue; // not present (or unreadable) -> try the next candidate
+      }
+      try {
+        const schema = JSON.parse(text);
+        if (!schema || typeof schema !== 'object' || Array.isArray(schema)) {
+          throw new Error('not a JSON object');
+        }
+        tab.schema = {
+          uri: `inmemory://schema/${tab.id}/${encodeURIComponent(fname)}`,
+          fileMatch: fileMatchFor(tab),
+          schema,
+          label: fname,
+        };
+      } catch {
+        // present but broken — report it instead of falling back silently
+        tab.schemaError = fname;
+      }
+      return;
+    }
+  }
+  if (/^appsettings.*\.jsonc?$/i.test(tab.name)) {
+    tab.schema = {
+      uri: `inmemory://schema/builtin-${tab.id}`,
+      fileMatch: fileMatchFor(tab),
+      schema: appsettingsSchema,
+      label: BUILTIN_SCHEMA_LABEL,
+    };
+  }
+}
+
+function applySchemas() {
+  const schemas = state.tabs
+    .filter((t) => t.schema)
+    .map((t) => ({ uri: t.schema.uri, fileMatch: t.schema.fileMatch, schema: t.schema.schema }));
+  jsonDefaults.setDiagnosticsOptions({ ...BASE_DIAGNOSTICS, schemas });
+}
+
+function updateSchemaStatus() {
+  const tab = state.active;
+  ui.stSchema.className = 'st-item';
+  if (!tab) {
+    ui.stSchema.textContent = '';
+  } else if (tab.schemaError) {
+    ui.stSchema.textContent = `⚠ ${tab.schemaError}: invalid JSON`;
+    ui.stSchema.classList.add('invalid');
+  } else if (tab.schema) {
+    ui.stSchema.textContent = `schema: ${tab.schema.label}`;
+  } else {
+    ui.stSchema.textContent = 'schema: none';
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* File tree                                                            */
 /* ------------------------------------------------------------------ */
 const SKIP_DIRS = new Set(['node_modules', '.git', '.vs', '.idea', 'bin', 'obj', 'packages', 'dist']);
@@ -343,7 +458,7 @@ async function listDir(handle) {
   const entries = [];
   try {
     for await (const [name, h] of handle.entries()) {
-      entries.push({ name, kind: h.kind, handle: h, children: null, expanded: false });
+      entries.push({ name, kind: h.kind, handle: h, parent: handle, children: null, expanded: false });
     }
   } catch (err) {
     setStatus(`Cannot list folder: ${err.message}`, true);
@@ -405,7 +520,7 @@ function makeRow(node, depth) {
     row.addEventListener('click', () => toggleNode(node));
   } else {
     if (state.active && state.active.name === node.name) row.classList.add('selected');
-    row.addEventListener('click', () => openFileHandle(node.handle));
+    row.addEventListener('click', () => openFileHandle(node.handle, node.parent ?? null));
   }
   return row;
 }
@@ -475,7 +590,7 @@ ui.btnOpenFolder.addEventListener('click', async () => {
   await buildTree();
   // Convenience: auto-open appsettings.json when it sits in the picked folder.
   try {
-    await openFileHandle(await dirHandle.getFileHandle('appsettings.json'));
+    await openFileHandle(await dirHandle.getFileHandle('appsettings.json'), dirHandle);
   } catch {
     /* no appsettings.json at the root — fine */
   }
@@ -569,4 +684,4 @@ window.addEventListener('beforeunload', (e) => {
 updateWelcome();
 
 // Exposed for debugging / automation.
-window.__jsonEditor = { editor, state, saveActive, openFileObject, openFileHandle };
+window.__jsonEditor = { editor, state, saveActive, openFileObject, openFileHandle, resolveSchema, applySchemas, updateSchemaStatus };

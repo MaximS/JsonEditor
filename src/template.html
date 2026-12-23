@@ -58,7 +58,7 @@
             <li><span class="codicon codicon-file"></span> <b>Drag &amp; drop</b> — drop files (or a whole folder) anywhere in the window.</li>
             <li><span class="codicon codicon-cloud-download"></span> <b>Open files</b> — open single files; edits are downloaded via <i>Save as…</i>.</li>
           </ul>
-          <p class="note">In-place editing uses the File System Access API (Chrome / Edge). Comments and trailing commas are allowed — matching what the .NET configuration system accepts.</p>
+          <p class="note">In-place editing uses the File System Access API (Chrome / Edge). Comments and trailing commas are allowed — matching what the .NET configuration system accepts. Place a <b>&lt;name&gt;.schema.json</b> (or <b>appsettings.schema.json</b>) next to a config file for parameter tooltips and validation; a built-in schema covers <b>appsettings*.json</b> out of the box.</p>
         </div>
       </div>
     </section>
@@ -68,6 +68,7 @@
     <span id="st-path" class="st-item"></span>
     <span class="spacer"></span>
     <span id="st-msg" class="st-item"></span>
+    <span id="st-schema" class="st-item" title="JSON schema used for tooltips and validation"></span>
     <span id="st-problems" class="st-item"></span>
     <span id="st-pos" class="st-item"></span>
   </footer>

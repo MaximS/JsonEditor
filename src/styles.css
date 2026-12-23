@@ -154,6 +154,8 @@ body.dragging::after {
   background: var(--status-bg); color: #fff; font-size: 12px;
 }
 .st-item { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#st-schema { opacity: 0.92; }
+#st-schema.invalid { color: #ffb3b3; font-weight: 600; }
 #st-msg { color: #ffe9a6; }
 #st-problems.ok { color: #d7ffd0; }
 #st-problems.warn { color: #ffe9a6; }
